@@ -77,7 +77,7 @@ class FileCleaner:
                 self.files.pop(0)
             else:
                 break
-                
+
 file_cleaner = FileCleaner()
 
 
@@ -139,10 +139,10 @@ def _do_predictions(texts, melodies, duration, progress=False, gradio_progress=N
         else:
             outputs = MODEL.generate(texts, progress=progress, return_tokens=USE_DIFFUSION)
     except RuntimeError as e:
-        raise gr.Error("Error while generating " + e.args[0])
+        raise gr.Error("生成失败：" + e.args[0])
     if USE_DIFFUSION:
         if gradio_progress is not None:
-            gradio_progress(1, desc='Running MultiBandDiffusion...')
+            gradio_progress(1, desc='正在进行多频带扩散解码…')
         tokens = outputs[1]
         if isinstance(MODEL.compression_model, InterleaveStereoCompressionModel):
             left, right = MODEL.compression_model.get_left_right_codes(tokens)
@@ -183,26 +183,26 @@ def predict_full(model, model_path, decoder, text, melody, duration, topk, topp,
     global INTERRUPTING
     global USE_DIFFUSION
     INTERRUPTING = False
-    progress(0, desc="Loading model...")
+    progress(0, desc="正在加载模型…")
     model_path = model_path.strip()
     if model_path:
         if not Path(model_path).exists():
-            raise gr.Error(f"Model path {model_path} doesn't exist.")
+            raise gr.Error(f"模型路径 {model_path} 不存在。")
         if not Path(model_path).is_dir():
-            raise gr.Error(f"Model path {model_path} must be a folder containing "
-                           "state_dict.bin and compression_state_dict_.bin.")
+            raise gr.Error(f"模型目录 {model_path} 必须包含以下文件："
+                           "state_dict.bin 和 compression_state_dict_.bin。")
         model = model_path
     if temperature < 0:
-        raise gr.Error("Temperature must be >= 0.")
+        raise gr.Error("采样温度不能小于 0。")
     if topk < 0:
-        raise gr.Error("Topk must be non-negative.")
+        raise gr.Error("Top-k 不能小于 0。")
     if topp < 0:
-        raise gr.Error("Topp must be non-negative.")
+        raise gr.Error("Top-p 不能小于 0。")
 
     topk = int(topk)
     if decoder == "MultiBand_Diffusion":
         USE_DIFFUSION = True
-        progress(0, desc="Loading diffusion model...")
+        progress(0, desc="正在加载扩散模型…")
         load_diffusion()
     else:
         USE_DIFFUSION = False
@@ -215,7 +215,7 @@ def predict_full(model, model_path, decoder, text, melody, duration, topk, topp,
         max_generated = max(generated, max_generated)
         progress((min(max_generated, to_generate), to_generate))
         if INTERRUPTING:
-            raise gr.Error("Interrupted.")
+            raise gr.Error("已停止生成。")
     MODEL.set_custom_progress_callback(_progress)
 
     videos, wavs = _do_predictions(
@@ -229,9 +229,9 @@ def predict_full(model, model_path, decoder, text, melody, duration, topk, topp,
 
 def toggle_audio_src(choice):
     if choice == "mic":
-        return gr.update(source="microphone", value=None, label="Microphone")
+        return gr.update(source="microphone", value=None, label="麦克风")
     else:
-        return gr.update(source="upload", value=None, label="File")
+        return gr.update(source="upload", value=None, label="上传音频")
 
 
 def toggle_diffusion(choice):
@@ -242,51 +242,52 @@ def toggle_diffusion(choice):
 
 
 def ui_full(launch_kwargs):
-    with gr.Blocks() as interface:
+    with gr.Blocks(title="MusicGen 音乐生成") as interface:
         gr.Markdown(
             """
-            # MusicGen
-            This is your private demo for [MusicGen](https://github.com/facebookresearch/audiocraft),
-            a simple and controllable model for music generation
-            presented at: ["Simple and Controllable Music Generation"](https://huggingface.co/papers/2306.05284)
+            # MusicGen 音乐生成
+
+            描述音乐的风格、乐器和节奏。选择名称含 melody 的模型后，还可以上传或录制参考旋律。
+
+            [使用文档](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN.md) · [论文](https://huggingface.co/papers/2306.05284)
             """
         )
         with gr.Row():
             with gr.Column():
                 with gr.Row():
-                    text = gr.Text(label="Input Text", interactive=True)
+                    text = gr.Text(label="文字描述（建议使用英文）", interactive=True)
                     with gr.Column():
-                        radio = gr.Radio(["file", "mic"], value="file",
-                                         label="Condition on a melody (optional) File or Mic")
-                        melody = gr.Audio(sources=["upload"], type="numpy", label="File",
+                        radio = gr.Radio([("上传文件", "file"), ("麦克风", "mic")], value="file",
+                                         label="参考旋律来源（可选）")
+                        melody = gr.Audio(sources=["upload"], type="numpy", label="上传音频",
                                           interactive=True, elem_id="melody-input")
                 with gr.Row():
-                    submit = gr.Button("Submit")
+                    submit = gr.Button("开始生成")
                     # Adapted from https://github.com/rkfg/audiocraft/blob/long/app.py, MIT license.
-                    _ = gr.Button("Interrupt").click(fn=interrupt, queue=False)
+                    _ = gr.Button("停止生成").click(fn=interrupt, queue=False)
                 with gr.Row():
                     model = gr.Radio(["facebook/musicgen-melody", "facebook/musicgen-medium", "facebook/musicgen-small",
                                       "facebook/musicgen-large", "facebook/musicgen-melody-large",
                                       "facebook/musicgen-stereo-small", "facebook/musicgen-stereo-medium",
                                       "facebook/musicgen-stereo-melody", "facebook/musicgen-stereo-large",
                                       "facebook/musicgen-stereo-melody-large"],
-                                     label="Model", value="facebook/musicgen-stereo-melody", interactive=True)
-                    model_path = gr.Text(label="Model Path (custom models)")
+                                     label="模型", value="facebook/musicgen-stereo-melody", interactive=True)
+                    model_path = gr.Text(label="自定义模型路径")
                 with gr.Row():
-                    decoder = gr.Radio(["Default", "MultiBand_Diffusion"],
-                                       label="Decoder", value="Default", interactive=True)
+                    decoder = gr.Radio([("默认", "Default"), ("多频带扩散", "MultiBand_Diffusion")],
+                                       label="解码器", value="Default", interactive=True)
                 with gr.Row():
-                    duration = gr.Slider(minimum=1, maximum=120, value=10, label="Duration", interactive=True)
+                    duration = gr.Slider(minimum=1, maximum=120, value=10, label="生成时长（秒）", interactive=True)
                 with gr.Row():
                     topk = gr.Number(label="Top-k", value=250, interactive=True)
                     topp = gr.Number(label="Top-p", value=0, interactive=True)
-                    temperature = gr.Number(label="Temperature", value=1.0, interactive=True)
-                    cfg_coef = gr.Number(label="Classifier Free Guidance", value=3.0, interactive=True)
+                    temperature = gr.Number(label="采样温度", value=1.0, interactive=True)
+                    cfg_coef = gr.Number(label="无分类器引导强度（CFG）", value=3.0, interactive=True)
             with gr.Column():
-                output = gr.Video(label="Generated Music")
-                audio_output = gr.Audio(label="Generated Music (wav)", type='filepath')
-                diffusion_output = gr.Video(label="MultiBand Diffusion Decoder")
-                audio_diffusion = gr.Audio(label="MultiBand Diffusion Decoder (wav)", type='filepath')
+                output = gr.Video(label="生成的音乐")
+                audio_output = gr.Audio(label="生成的音乐（WAV）", type='filepath')
+                diffusion_output = gr.Video(label="多频带扩散解码结果")
+                audio_diffusion = gr.Audio(label="多频带扩散解码结果（WAV）", type='filepath')
         submit.click(toggle_diffusion, decoder, [diffusion_output, audio_diffusion], queue=False,
                      show_progress=False).then(predict_full, inputs=[model, model_path, decoder, text, melody, duration, topk, topp,
                                                                      temperature, cfg_coef],
@@ -294,6 +295,7 @@ def ui_full(launch_kwargs):
         radio.change(toggle_audio_src, radio, [melody], queue=False, show_progress=False)
 
         gr.Examples(
+            label="示例（点击填入参数）",
             fn=predict_full,
             examples=[
                 [
@@ -338,46 +340,11 @@ def ui_full(launch_kwargs):
         )
         gr.Markdown(
             """
-            ### More details
+            ### 使用说明
 
-            The model will generate a short music extract based on the description you provided.
-            The model can generate up to 30 seconds of audio in one pass.
+            模型单次最多生成 30 秒音乐，较长的作品需要分段生成。描述中可以加入用途，例如广告配乐。
 
-            The model was trained with description from a stock music catalog, descriptions that will work best
-            should include some level of details on the instruments present, along with some intended use case
-            (e.g. adding "perfect for a commercial" can somehow help).
-
-            Using one of the `melody` model (e.g. `musicgen-melody-*`), you can optionally provide a reference audio
-            from which a broad melody will be extracted.
-            The model will then try to follow both the description and melody provided.
-            For best results, the melody should be 30 seconds long (I know, the samples we provide are not...)
-
-            It is now possible to extend the generation by feeding back the end of the previous chunk of audio.
-            This can take a long time, and the model might lose consistency. The model might also
-            decide at arbitrary positions that the song ends.
-
-            **WARNING:** Choosing long durations will take a long time to generate (2min might take ~10min).
-            An overlap of 12 seconds is kept with the previously generated chunk, and 18 "new" seconds
-            are generated each time.
-
-            We present 10 model variations:
-            1. facebook/musicgen-melody -- a music generation model capable of generating music condition
-                on text and melody inputs. **Note**, you can also use text only.
-            2. facebook/musicgen-small -- a 300M transformer decoder conditioned on text only.
-            3. facebook/musicgen-medium -- a 1.5B transformer decoder conditioned on text only.
-            4. facebook/musicgen-large -- a 3.3B transformer decoder conditioned on text only.
-            5. facebook/musicgen-melody-large -- a 3.3B transformer decoder conditioned on and melody.
-            6. facebook/musicgen-stereo-*: same as the previous models but fine tuned to output stereo audio.
-
-            We also present two way of decoding the audio tokens
-            1. Use the default GAN based compression model. It can suffer from artifacts especially
-                for crashes, snares etc.
-            2. Use [MultiBand Diffusion](https://arxiv.org/abs/2308.02560). Should improve the audio quality,
-                at an extra computational cost. When this is selected, we provide both the GAN based decoded
-                audio, and the one obtained with MBD.
-
-            See [github.com/facebookresearch/audiocraft](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN.md)
-            for more details.
+            默认解码器使用 GAN。选择[多频带扩散](https://arxiv.org/abs/2308.02560)会额外生成一份解码结果，方便比较音质，但需要更多计算时间。
             """
         )
 
@@ -385,40 +352,35 @@ def ui_full(launch_kwargs):
 
 
 def ui_batched(launch_kwargs):
-    with gr.Blocks() as demo:
+    with gr.Blocks(title="MusicGen 音乐生成") as demo:
         gr.Markdown(
             """
-            # MusicGen
+            # MusicGen 音乐生成
 
-            This is the demo for [MusicGen](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN.md),
-            a simple and controllable model for music generation
-            presented at: ["Simple and Controllable Music Generation"](https://huggingface.co/papers/2306.05284).
-            <br/>
-            <a href="https://huggingface.co/spaces/facebook/MusicGen?duplicate=true"
-                style="display: inline-block;margin-top: .5em;margin-right: .25em;" target="_blank">
-            <img style="margin-bottom: 0em;display: inline;margin-top: -.25em;"
-                src="https://bit.ly/3gLdBN6" alt="Duplicate Space"></a>
-            for longer sequences, more control and no queue.</p>
+            描述音乐风格和乐器，可选用参考旋律。每次生成 15 秒音乐。
+
+            [使用文档](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN.md) · [论文](https://huggingface.co/papers/2306.05284) · [复制到自己的空间，生成更长的音乐](https://huggingface.co/spaces/facebook/MusicGen?duplicate=true)
             """
         )
         with gr.Row():
             with gr.Column():
                 with gr.Row():
-                    text = gr.Text(label="Describe your music", lines=2, interactive=True)
+                    text = gr.Text(label="描述想生成的音乐（建议使用英文）", lines=2, interactive=True)
                     with gr.Column():
-                        radio = gr.Radio(["file", "mic"], value="file",
-                                         label="Condition on a melody (optional) File or Mic")
-                        melody = gr.Audio(source="upload", type="numpy", label="File",
+                        radio = gr.Radio([("上传文件", "file"), ("麦克风", "mic")], value="file",
+                                         label="参考旋律来源（可选）")
+                        melody = gr.Audio(source="upload", type="numpy", label="上传音频",
                                           interactive=True, elem_id="melody-input")
                 with gr.Row():
-                    submit = gr.Button("Generate")
+                    submit = gr.Button("开始生成")
             with gr.Column():
-                output = gr.Video(label="Generated Music")
-                audio_output = gr.Audio(label="Generated Music (wav)", type='filepath')
+                output = gr.Video(label="生成的音乐")
+                audio_output = gr.Audio(label="生成的音乐（WAV）", type='filepath')
         submit.click(predict_batched, inputs=[text, melody],
                      outputs=[output, audio_output], batch=True, max_batch_size=MAX_BATCH_SIZE)
         radio.change(toggle_audio_src, radio, [melody], queue=False, show_progress=False)
         gr.Examples(
+            label="示例（点击填入参数）",
             fn=predict_batched,
             examples=[
                 [
@@ -445,31 +407,12 @@ def ui_batched(launch_kwargs):
             inputs=[text, melody],
             outputs=[output]
         )
-        gr.Markdown("""
-        ### More details
+        gr.Markdown(
+            """
+            ### 使用说明
 
-        The model will generate 15 seconds of audio based on the description you provided.
-        The model was trained with description from a stock music catalog, descriptions that will work best
-        should include some level of details on the instruments present, along with some intended use case
-        (e.g. adding "perfect for a commercial" can somehow help).
-
-        You can optionally provide a reference audio from which a broad melody will be extracted.
-        The model will then try to follow both the description and melody provided.
-        For best results, the melody should be 30 seconds long (I know, the samples we provide are not...)
-
-        You can access more control (longer generation, more models etc.) by clicking
-        the <a href="https://huggingface.co/spaces/facebook/MusicGen?duplicate=true"
-                style="display: inline-block;margin-top: .5em;margin-right: .25em;" target="_blank">
-            <img style="margin-bottom: 0em;display: inline;margin-top: -.25em;"
-                src="https://bit.ly/3gLdBN6" alt="Duplicate Space"></a>
-        (you will then need a paid GPU from HuggingFace).
-        If you have a GPU, you can run the gradio demo locally (click the link to our repo below for more info).
-        Finally, you can get a GPU for free from Google
-        and run the demo in [a Google Colab.](https://ai.honu.io/red/musicgen-colab).
-
-        See [github.com/facebookresearch/audiocraft](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN.md)
-        for more details. All samples are generated with the `stereo-melody` model.
-        """)
+            本页面使用 stereo-melody 模型。建议描述乐器、节奏和使用场景，例如适合旅行视频的轻快吉他曲。
+            """)
 
         demo.queue(max_size=8 * 4).launch(**launch_kwargs)
 

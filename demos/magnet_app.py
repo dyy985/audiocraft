@@ -101,7 +101,7 @@ def _do_predictions(texts, progress=False, gradio_progress=None, **gen_kwargs):
     try:
         outputs = MODEL.generate(texts, progress=progress, return_tokens=False)
     except RuntimeError as e:
-        raise gr.Error("Error while generating " + e.args[0])
+        raise gr.Error("生成失败：" + e.args[0])
     outputs = outputs.detach().cpu().float()
     pending_videos = []
     out_wavs = []
@@ -131,23 +131,23 @@ def predict_batched(texts, melodies):
 
 
 def predict_full(model, model_path, text, temperature, topp,
-                 max_cfg_coef, min_cfg_coef, 
-                 decoding_steps1, decoding_steps2, decoding_steps3, decoding_steps4, 
+                 max_cfg_coef, min_cfg_coef,
+                 decoding_steps1, decoding_steps2, decoding_steps3, decoding_steps4,
                  span_score,
                  progress=gr.Progress()):
     global INTERRUPTING
     INTERRUPTING = False
-    progress(0, desc="Loading model...")
+    progress(0, desc="正在加载模型…")
     model_path = model_path.strip()
     if model_path:
         if not Path(model_path).exists():
-            raise gr.Error(f"Model path {model_path} doesn't exist.")
+            raise gr.Error(f"模型路径 {model_path} 不存在。")
         if not Path(model_path).is_dir():
-            raise gr.Error(f"Model path {model_path} must be a folder containing "
-                           "state_dict.bin and compression_state_dict_.bin.")
+            raise gr.Error(f"模型目录 {model_path} 必须包含以下文件："
+                           "state_dict.bin 和 compression_state_dict_.bin。")
         model = model_path
     if temperature < 0:
-        raise gr.Error("Temperature must be >= 0.")
+        raise gr.Error("采样温度不能小于 0。")
 
     load_model(model)
 
@@ -158,13 +158,13 @@ def predict_full(model, model_path, text, temperature, topp,
         max_generated = max(generated, max_generated)
         progress((min(max_generated, to_generate), to_generate))
         if INTERRUPTING:
-            raise gr.Error("Interrupted.")
+            raise gr.Error("已停止生成。")
     MODEL.set_custom_progress_callback(_progress)
-    
+
     videos, wavs = _do_predictions(
         [text] * N_REPEATS, progress=True,
         temperature=temperature, top_p=topp,
-        max_cfg_coef=max_cfg_coef, min_cfg_coef=min_cfg_coef, 
+        max_cfg_coef=max_cfg_coef, min_cfg_coef=min_cfg_coef,
         decoding_steps=[decoding_steps1, decoding_steps2, decoding_steps3, decoding_steps4],
         span_arrangement='stride1' if (span_score == PROD_STRIDE_1) else 'nonoverlap',
         gradio_progress=progress)
@@ -173,53 +173,55 @@ def predict_full(model, model_path, text, temperature, topp,
     return tuple(outputs_)
 
 def ui_full(launch_kwargs):
-    with gr.Blocks() as interface:
+    with gr.Blocks(title="MAGNeT 音乐与音效生成") as interface:
         gr.Markdown(
             """
-            # MAGNeT
-            This is your private demo for [MAGNeT](https://github.com/facebookresearch/audiocraft),
-            A fast text-to-music model, consists of a single, non-autoregressive transformer.
-            presented at: ["Masked Audio Generation using a Single Non-Autoregressive Transformer"] (https://huggingface.co/papers/2401.04577)
+            # MAGNeT 音乐与音效生成
+
+            选择音乐或音效模型，描述想听到的声音，再点击“开始生成”。
+
+            [使用文档](https://github.com/facebookresearch/audiocraft/blob/main/docs/MAGNET.md) · [论文](https://huggingface.co/papers/2401.04577)
             """
         )
         with gr.Row():
             with gr.Column():
                 with gr.Row():
-                    text = gr.Text(label="Input Text", value="80s electronic track with melodic synthesizers, catchy beat and groovy bass", interactive=True)
+                    text = gr.Text(label="文字描述（建议使用英文）", value="80s electronic track with melodic synthesizers, catchy beat and groovy bass", interactive=True)
                 with gr.Row():
-                    submit = gr.Button("Submit")
+                    submit = gr.Button("开始生成")
                     # Adapted from https://github.com/rkfg/audiocraft/blob/long/app.py, MIT license.
-                    _ = gr.Button("Interrupt").click(fn=interrupt, queue=False)
+                    _ = gr.Button("停止生成").click(fn=interrupt, queue=False)
                 with gr.Row():
                     model = gr.Radio(['facebook/magnet-small-10secs', 'facebook/magnet-medium-10secs',
                                       'facebook/magnet-small-30secs', 'facebook/magnet-medium-30secs',
                                       'facebook/audio-magnet-small', 'facebook/audio-magnet-medium'],
-                                     label="Model", value='facebook/magnet-small-10secs', interactive=True)
-                    model_path = gr.Text(label="Model Path (custom models)") 
+                                     label="模型", value='facebook/magnet-small-10secs', interactive=True)
+                    model_path = gr.Text(label="自定义模型路径")
                 with gr.Row():
-                    span_score = gr.Radio(["max-nonoverlap", PROD_STRIDE_1],
-                                       label="Span Scoring", value=PROD_STRIDE_1, interactive=True)       
+                    span_score = gr.Radio([("最大值（无重叠）", "max-nonoverlap"), ("乘积（步长 1）", PROD_STRIDE_1)],
+                                       label="片段评分方式", value=PROD_STRIDE_1, interactive=True)
                 with gr.Row():
-                    decoding_steps1 = gr.Number(label="Decoding Steps (stage 1)", value=20, interactive=True)
-                    decoding_steps2 = gr.Number(label="Decoding Steps (stage 2)", value=10, interactive=True)
-                    decoding_steps3 = gr.Number(label="Decoding Steps (stage 3)", value=10, interactive=True)
-                    decoding_steps4 = gr.Number(label="Decoding Steps (stage 4)", value=10, interactive=True)
+                    decoding_steps1 = gr.Number(label="第 1 阶段解码步数", value=20, interactive=True)
+                    decoding_steps2 = gr.Number(label="第 2 阶段解码步数", value=10, interactive=True)
+                    decoding_steps3 = gr.Number(label="第 3 阶段解码步数", value=10, interactive=True)
+                    decoding_steps4 = gr.Number(label="第 4 阶段解码步数", value=10, interactive=True)
                 with gr.Row():
-                    temperature = gr.Number(label="Temperature", value=3.0, step=0.25, minimum=0, interactive=True)
+                    temperature = gr.Number(label="采样温度", value=3.0, step=0.25, minimum=0, interactive=True)
                     topp = gr.Number(label="Top-p", value=0.9, step=0.1, minimum=0, maximum=1, interactive=True)
-                    max_cfg_coef = gr.Number(label="Max CFG coefficient", value=10.0, minimum=0, interactive=True)
-                    min_cfg_coef = gr.Number(label="Min CFG coefficient", value=1.0, minimum=0, interactive=True)                
+                    max_cfg_coef = gr.Number(label="最大引导系数（CFG）", value=10.0, minimum=0, interactive=True)
+                    min_cfg_coef = gr.Number(label="最小引导系数（CFG）", value=1.0, minimum=0, interactive=True)
             with gr.Column():
-                output = gr.Video(label="Generated Audio - variation 1")
-                audio_outputs = [gr.Audio(label=f"Generated Audio - variation {i+1}", type='filepath') for i in range(N_REPEATS)]
-        submit.click(fn=predict_full, 
-                        inputs=[model, model_path, text, 
+                output = gr.Video(label="生成音频 · 版本 1")
+                audio_outputs = [gr.Audio(label=f"生成音频 · 版本 {i+1}", type='filepath') for i in range(N_REPEATS)]
+        submit.click(fn=predict_full,
+                        inputs=[model, model_path, text,
                                     temperature, topp,
                                     max_cfg_coef, min_cfg_coef,
                                     decoding_steps1, decoding_steps2, decoding_steps3, decoding_steps4,
                                     span_score],
                                     outputs=[output] + [o for o in audio_outputs])
         gr.Examples(
+            label="示例（点击填入参数）",
             fn=predict_full,
             examples=[
                 [
@@ -251,11 +253,11 @@ def ui_full(launch_kwargs):
                     60, 3.0, 0.9, 10.0,
                 ],
                 [   "Seagulls squawking as ocean waves crash while wind blows heavily into a microphone.",
-                    'facebook/audio-magnet-small', 
+                    'facebook/audio-magnet-small',
                     20, 3.5, 0.8, 20.0,
                 ],
                 [   "A toilet flushing as music is playing and a man is singing in the distance.",
-                    'facebook/audio-magnet-medium', 
+                    'facebook/audio-magnet-medium',
                     20, 3.5, 0.8, 20.0,
                 ],
             ],
@@ -266,38 +268,11 @@ def ui_full(launch_kwargs):
 
         gr.Markdown(
             """
-            ### More details
-            
-            #### Music Generation
-            "magnet" models will generate a short music extract based on the textual description you provided.
-            These models can generate either 10 seconds or 30 seconds of music.
-            These models were trained with descriptions from a stock music catalog. Descriptions that will work best
-            should include some level of details on the instruments present, along with some intended use case
-            (e.g. adding "perfect for a commercial" can somehow help).
+            ### 使用说明
 
-            We present 4 model variants:
-            1. facebook/magnet-small-10secs - a 300M non-autoregressive transformer capable of generating 10-second music conditioned
-                on text.
-            2. facebook/magnet-medium-10secs - 1.5B parameters, 10 seconds audio.
-            3. facebook/magnet-small-30secs - 300M parameters, 30 seconds audio.
-            4. facebook/magnet-medium-30secs - 1.5B parameters, 30 seconds audio.
-        
-            #### Sound-Effect Generation
-            "audio-magnet" models will generate a 10-second sound effect based on the description you provide. 
+            **生成音乐**时，选择 magnet 系列。名称中的 10secs 和 30secs 表示生成时长。建议写明乐器、节奏和用途。
 
-            These models were trained on the following data sources: a subset of AudioSet (Gemmeke et al., 2017), 
-            [BBC sound effects](https://sound-effects.bbcrewind.co.uk/), AudioCaps (Kim et al., 2019), 
-            Clotho v2 (Drossos et al., 2020), VGG-Sound (Chen et al., 2020), FSD50K (Fonseca et al., 2021), 
-            [Free To Use Sounds](https://www.freetousesounds.com/all-in-one-bundle/), [Sonniss Game Effects](https://sonniss.com/gameaudiogdc), 
-            [WeSoundEffects](https://wesoundeffects.com/we-sound-effects-bundle-2020/), 
-            [Paramount Motion - Odeon Cinematic Sound Effects](https://www.paramountmotion.com/odeon-sound-effects).
-
-            We present 2 model variants:
-            1. facebook/audio-magnet-small - 10 second sound effect generation, 300M parameters.
-            2. facebook/audio-magnet-medium - 10 second sound effect generation, 1.5B parameters.
-
-            See [github.com/facebookresearch/audiocraft](https://github.com/facebookresearch/audiocraft/blob/main/docs/MAGNET.md)
-            for more details.
+            **生成音效**时，选择 audio-magnet 系列。可以描述声音的来源、环境和发生顺序，例如一辆汽车从远处驶来，随后鸣笛。
             """
         )
 

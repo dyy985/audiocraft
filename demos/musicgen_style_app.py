@@ -72,7 +72,7 @@ class FileCleaner:
                 self.files.pop(0)
             else:
                 break
-                
+
 file_cleaner = FileCleaner()
 
 
@@ -135,10 +135,10 @@ def _do_predictions(texts, melodies, duration, top_k, top_p, temperature, cfg_co
         else:
             outputs = MODEL.generate(texts, progress=progress, return_tokens=USE_DIFFUSION)
     except RuntimeError as e:
-        raise gr.Error("Error while generating " + e.args[0])
+        raise gr.Error("生成失败：" + e.args[0])
     if USE_DIFFUSION:
         if gradio_progress is not None:
-            gradio_progress(1, desc='Running MultiBandDiffusion...')
+            gradio_progress(1, desc='正在进行多频带扩散解码…')
         tokens = outputs[1]
         outputs_diffusion = MBD.tokens_to_wav(tokens)
         outputs = torch.cat([outputs[0], outputs_diffusion], dim=0)
@@ -165,31 +165,31 @@ def predict_full(model, model_path, decoder, text, melody, duration, topk, topp,
     global INTERRUPTING
     global USE_DIFFUSION
     INTERRUPTING = False
-    progress(0, desc="Loading model...")
+    progress(0, desc="正在加载模型…")
     model_path = model_path.strip()
     if model_path:
         if not Path(model_path).exists():
-            raise gr.Error(f"Model path {model_path} doesn't exist.")
+            raise gr.Error(f"模型路径 {model_path} 不存在。")
         if not Path(model_path).is_dir():
-            raise gr.Error(f"Model path {model_path} must be a folder containing "
-                           "state_dict.bin and compression_state_dict_.bin.")
+            raise gr.Error(f"模型目录 {model_path} 必须包含以下文件："
+                           "state_dict.bin 和 compression_state_dict_.bin。")
         model = model_path
     if temperature < 0:
-        raise gr.Error("Temperature must be >= 0.")
+        raise gr.Error("采样温度不能小于 0。")
     if topk < 0:
-        raise gr.Error("Topk must be non-negative.")
+        raise gr.Error("Top-k 不能小于 0。")
     if topp < 0:
-        raise gr.Error("Topp must be non-negative.")
+        raise gr.Error("Top-p 不能小于 0。")
     if eval_q < 1 or eval_q > 6:
-        raise gr.Error("eval_q must be an integer between 1 and 6 included.")
+        raise gr.Error("量化器数量必须是 1 到 6 之间的整数。")
     if excerpt_length > 4.5:
-        raise gr.Error("excerpt_length must be <= 4.5 seconds")
+        raise gr.Error("参考片段不能超过 4.5 秒。")
 
     topk = int(topk)
     eval_q = int(eval_q)
     if decoder == "MultiBand_Diffusion":
         USE_DIFFUSION = True
-        progress(0, desc="Loading diffusion model...")
+        progress(0, desc="正在加载扩散模型…")
         load_diffusion()
     else:
         USE_DIFFUSION = False
@@ -204,7 +204,7 @@ def predict_full(model, model_path, decoder, text, melody, duration, topk, topp,
         max_generated = max(generated, max_generated)
         progress((min(max_generated, to_generate), to_generate))
         if INTERRUPTING:
-            raise gr.Error("Interrupted.")
+            raise gr.Error("已停止生成。")
     MODEL.set_custom_progress_callback(_progress)
 
     videos, wavs = _do_predictions(
@@ -219,9 +219,9 @@ def predict_full(model, model_path, decoder, text, melody, duration, topk, topp,
 
 def toggle_audio_src(choice):
     if choice == "mic":
-        return gr.update(source="microphone", value=None, label="Microphone")
+        return gr.update(source="microphone", value=None, label="麦克风")
     else:
-        return gr.update(source="upload", value=None, label="File")
+        return gr.update(source="upload", value=None, label="上传音频")
 
 
 def toggle_diffusion(choice):
@@ -232,52 +232,53 @@ def toggle_diffusion(choice):
 
 
 def ui_full(launch_kwargs):
-    with gr.Blocks() as interface:
+    with gr.Blocks(title="MusicGen Style 风格生成") as interface:
         gr.Markdown(
             """
-            # MusicGen-Style
-            This is your private demo for [MusicGen-Style](https://github.com/facebookresearch/audiocraft),
-            a simple and controllable model for music generation
-            presented at: ["Audio Conditioning for Music Generation via Discrete Bottleneck Features"](https://arxiv.org/abs/2407.12563)
+            # MusicGen Style 风格生成
+
+            输入音乐描述，或提供一段参考音频来指定风格。也可以同时使用两种输入。
+
+            [使用文档](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN_STYLE.md) · [论文](https://arxiv.org/abs/2407.12563)
             """
         )
         with gr.Row():
             with gr.Column():
                 with gr.Row():
-                    text = gr.Text(label="Input Text", interactive=True)
+                    text = gr.Text(label="文字描述（建议使用英文）", interactive=True)
                     with gr.Column():
-                        radio = gr.Radio(["file", "mic"], value="file",
-                                         label="Condition on a melody (optional) File or Mic")
-                        melody = gr.Audio(sources=["upload"], type="numpy", label="File",
+                        radio = gr.Radio([("上传文件", "file"), ("麦克风", "mic")], value="file",
+                                         label="参考风格音频来源（可选）")
+                        melody = gr.Audio(sources=["upload"], type="numpy", label="上传音频",
                                           interactive=True, elem_id="melody-input")
                 with gr.Row():
-                    submit = gr.Button("Submit")
+                    submit = gr.Button("开始生成")
                     # Adapted from https://github.com/rkfg/audiocraft/blob/long/app.py, MIT license.
-                    _ = gr.Button("Interrupt").click(fn=interrupt, queue=False)
+                    _ = gr.Button("停止生成").click(fn=interrupt, queue=False)
                 with gr.Row():
                     model = gr.Radio(["facebook/musicgen-style"],
-                                     label="Model", value="facebook/musicgen-style", interactive=True)
-                    model_path = gr.Text(label="Model Path (custom models)")
+                                     label="模型", value="facebook/musicgen-style", interactive=True)
+                    model_path = gr.Text(label="自定义模型路径")
                 with gr.Row():
-                    decoder = gr.Radio(["Default", "MultiBand_Diffusion"],
-                                       label="Decoder", value="Default", interactive=True)
+                    decoder = gr.Radio([("默认", "Default"), ("多频带扩散", "MultiBand_Diffusion")],
+                                       label="解码器", value="Default", interactive=True)
                 with gr.Row():
-                    duration = gr.Slider(minimum=1, maximum=120, value=10, label="Duration", interactive=True)
-                    eval_q = gr.Slider(minimum=1, maximum=6, value=3, step=1, label="Number of RVQ in the style conditioner", interactive=True)
+                    duration = gr.Slider(minimum=1, maximum=120, value=10, label="生成时长（秒）", interactive=True)
+                    eval_q = gr.Slider(minimum=1, maximum=6, value=3, step=1, label="风格编码的残差量化器数量（RVQ）", interactive=True)
                 with gr.Row():
                     topk = gr.Number(label="Top-k", value=250, interactive=True)
                     topp = gr.Number(label="Top-p", value=0, interactive=True)
-                    temperature = gr.Number(label="Temperature", value=1.0, interactive=True)
-                    cfg_coef = gr.Number(label="CFG alpha", value=3.0, interactive=True)
-                    double_cfg = gr.Radio(["Yes", "No"], 
-                                          label="Use Double Classifier Free Guidance (if No, CFG beta is useless). Only use it if you have input text and a melody file.", value="Yes", interactive=True)
-                    cfg_coef_beta = gr.Number(label="CFG beta (double CFG)", value=5.0, interactive=True)
-                    excerpt_length = gr.Number(label="length used of the conditioning (has to be <= 4.5 seconds)", value=3.0, interactive=True)
+                    temperature = gr.Number(label="采样温度", value=1.0, interactive=True)
+                    cfg_coef = gr.Number(label="引导系数 α", value=3.0, interactive=True)
+                    double_cfg = gr.Radio([("开启", "Yes"), ("关闭", "No")],
+                                          label="双重引导（仅在同时提供文字和音频时启用，关闭时 β 无效）", value="Yes", interactive=True)
+                    cfg_coef_beta = gr.Number(label="双重引导系数 β", value=5.0, interactive=True)
+                    excerpt_length = gr.Number(label="参考片段长度（秒，最长 4.5 秒）", value=3.0, interactive=True)
             with gr.Column():
-                output = gr.Video(label="Generated Music")
-                audio_output = gr.Audio(label="Generated Music (wav)", type='filepath')
-                diffusion_output = gr.Video(label="MultiBand Diffusion Decoder")
-                audio_diffusion = gr.Audio(label="MultiBand Diffusion Decoder (wav)", type='filepath')
+                output = gr.Video(label="生成的音乐")
+                audio_output = gr.Audio(label="生成的音乐（WAV）", type='filepath')
+                diffusion_output = gr.Video(label="多频带扩散解码结果")
+                audio_diffusion = gr.Audio(label="多频带扩散解码结果（WAV）", type='filepath')
         submit.click(toggle_diffusion, decoder, [diffusion_output, audio_diffusion], queue=False,
                      show_progress=False).then(predict_full, inputs=[model, model_path, decoder, text, melody, duration, topk, topp,
                                                                      temperature, cfg_coef, double_cfg, cfg_coef_beta, eval_q, excerpt_length],
@@ -285,6 +286,7 @@ def ui_full(launch_kwargs):
         radio.change(toggle_audio_src, radio, [melody], queue=False, show_progress=False)
 
         gr.Examples(
+            label="示例（点击填入参数）",
             fn=predict_full,
             examples=[
                 [
@@ -299,32 +301,13 @@ def ui_full(launch_kwargs):
         )
         gr.Markdown(
             """
-            ### More details
+            ### 使用说明
 
-            The model can generate a short music extract based on 3 different input setups:
-                1) A textual description. In that case we recommend to use simple (not double!) classifier free guidance with the CFG coef = 3.
+            仅使用文字或音频时，建议关闭双重引导，将 α 设为 3。参考片段建议为 1.5 至 4.5 秒，较长的音频会随机截取。
 
-                2) A audio excerpt that it use for style conditioning. The audio shouldn't be longer that 4.5 seconds. If so, 
-                    a random subsequence will be subsample with the length being chosen by the user. We recommend this length to be between 1.5 and 4.5 seconds. 
-                    We recommend simple CFG with the coef = 3.
+            同时使用文字和音频时，可开启双重引导，从 α = 3、β = 4 开始。想更接近参考风格就调低 β，想更符合文字描述就调高 β。
 
-                3) Both a textual description and an audio input. In that case the user should use double CFG with alpha=3 and beta=4. Then, if the model 
-                    adheres too much to the text description, the user should lower beta. If the model adheres too much to the style, the user can augment beta. 
-            The model can generate up to 30 seconds of audio in one pass.
-
-            The model was trained with description from a stock music catalog, descriptions that will work best
-            should include some level of details on the instruments present, along with some intended use case
-            (e.g. adding "perfect for a commercial" can somehow help).
-
-            We also present two way of decoding the audio tokens
-            1. Use the default GAN based compression model. It can suffer from artifacts especially
-                for crashes, snares etc.
-            2. Use [MultiBand Diffusion](https://arxiv.org/abs/2308.02560). Should improve the audio quality,
-                at an extra computational cost. When this is selected, we provide both the GAN based decoded
-                audio, and the one obtained with MBD.
-
-            See [github.com/facebookresearch/audiocraft](https://github.com/facebookresearch/audiocraft/blob/main/docs/MUSICGEN_STYLE.md)
-            for more details.
+            默认解码器使用 GAN。选择[多频带扩散](https://arxiv.org/abs/2308.02560)会额外生成一份解码结果，方便比较音质，但需要更多计算时间。
             """
         )
 
